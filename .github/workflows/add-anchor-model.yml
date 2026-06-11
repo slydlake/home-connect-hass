@@ -1,0 +1,66 @@
+name: Add anchor model from issue
+
+on:
+  issues:
+    types: [opened, edited]
+
+permissions:
+  contents: read
+
+jobs:
+  add-anchor:
+    if: contains(github.event.issue.labels.*.name, 'new-anchor-model')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - run: pip install -e ".[test]"
+
+      - name: Parse issue form
+        id: issue-parser
+        uses: stefanbuck/github-issue-parser@v3
+        with:
+          template-path: .github/ISSUE_TEMPLATE/new-anchor-model.yml
+
+      - name: Sync anchor from EPREL
+        env:
+          EPREL_API_KEY: ${{ secrets.EPREL_API_KEY }}
+          ANCHOR_VIB: ${{ steps.issue-parser.outputs.issueparser_vib }}
+          ANCHOR_GROUP: ${{ steps.issue-parser.outputs.issueparser_group }}
+        run: python scripts/eprel_sync.py --add "$ANCHOR_VIB" "$ANCHOR_GROUP"
+
+      - name: Open pull request
+        uses: peter-evans/create-pull-request@v7
+        with:
+          commit-message: "feat: add EPREL consumption anchor for ${{ steps.issue-parser.outputs.issueparser_vib }}"
+          title: "feat: add EPREL consumption anchor for ${{ steps.issue-parser.outputs.issueparser_vib }}"
+          body: |
+            Adds a `consumption_anchors.json` entry for
+            `${{ steps.issue-parser.outputs.issueparser_vib }}`
+            (group: `${{ steps.issue-parser.outputs.issueparser_group }}`),
+            requested in #${{ github.event.issue.number }}.
+
+            Please review the values before merging.
+          branch: add-anchor-${{ github.event.issue.number }}
+          add-paths: custom_components/home_connect_alt/consumption_anchors.json
+
+      - name: Comment on failure
+        if: failure()
+        uses: peter-evans/create-or-update-comment@v4
+        with:
+          issue-number: ${{ github.event.issue.number }}
+          body: |
+            Could not find an EPREL match for `${{ steps.issue-parser.outputs.issueparser_vib }}`
+            in group `${{ steps.issue-parser.outputs.issueparser_group }}`. Please double-check the
+            model identifier and EPREL product group.
+
+            In the meantime, you can configure manual Eco-cycle values for this appliance via the
+            integration's options (`appliance_settings.<haId>.eco_energy_kwh` / `.eco_water_l`).

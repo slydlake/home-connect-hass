@@ -1,0 +1,38 @@
+name: New consumption anchor model
+description: Request EPREL Eco-cycle consumption data for an appliance model that's missing from consumption_anchors.json
+title: "[Anchor] <model identifier>"
+labels: ["new-anchor-model"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form to request that a new appliance model be added to
+        `consumption_anchors.json`. A workflow will automatically look up the
+        model's Eco-cycle energy/water consumption in the
+        [EPREL database](https://eprel.ec.europa.eu/) and open a pull request.
+
+        If EPREL has no matching product, you can still get kWh/L estimates by
+        configuring manual Eco-cycle values for your appliance in the
+        integration's options (`appliance_settings.<haId>.eco_energy_kwh` /
+        `.eco_water_l`).
+  - type: input
+    id: vib
+    attributes:
+      label: Model identifier (vib)
+      description: >-
+        The appliance's model identifier, exposed by Home Connect as
+        `appliance.vib` (e.g. `SR85E802LE`).
+      placeholder: SR85E802LE
+    validations:
+      required: true
+  - type: dropdown
+    id: group
+    attributes:
+      label: Appliance type
+      description: The EPREL product group this model belongs to.
+      options:
+        - dishwashers2019
+        - washingmachines2019
+        - washerdriers2019
+    validations:
+      required: true

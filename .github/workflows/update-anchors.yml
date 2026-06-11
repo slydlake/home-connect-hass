@@ -1,0 +1,44 @@
+name: Update consumption anchors
+
+on:
+  schedule:
+    # Weekly on Monday at 06:00 UTC
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  refresh-anchors:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - run: pip install -e ".[test]"
+
+      - name: Refresh consumption anchors from EPREL
+        env:
+          EPREL_API_KEY: ${{ secrets.EPREL_API_KEY }}
+        run: python scripts/eprel_sync.py --refresh-all
+
+      - name: Open pull request
+        uses: peter-evans/create-pull-request@v7
+        with:
+          commit-message: "chore: refresh EPREL consumption anchors"
+          title: "chore: refresh EPREL consumption anchors"
+          body: |
+            Automated weekly refresh of `consumption_anchors.json` from the
+            [EPREL database](https://eprel.ec.europa.eu/).
+
+            Please review the updated values before merging.
+          branch: update-consumption-anchors
+          add-paths: custom_components/home_connect_alt/consumption_anchors.json
+          delete-branch: true
