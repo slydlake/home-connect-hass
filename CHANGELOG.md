@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- `consumption_anchors.py`: load `consumption_anchors.json` once at import
+  time instead of lazily on first `get_anchor()` call, fixing a "blocking
+  call to open() inside the event loop" warning triggered from
+  `add_appliance`.
+
 ### Added
 
 - `consumption_anchors.json` + `consumption_anchors.py`: EPREL-derived Eco-cycle

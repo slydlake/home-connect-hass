@@ -37,20 +37,23 @@ class ConsumptionAnchor(TypedDict):
     source: str
 
 
-_anchors_cache: dict[str, ConsumptionAnchor] | None = None
-
-
 def _load_anchors() -> dict[str, ConsumptionAnchor]:
-    """Load and cache the bundled consumption_anchors.json."""
-    global _anchors_cache
-    if _anchors_cache is None:
-        try:
-            with ANCHORS_FILE.open(encoding="utf-8") as f:
-                _anchors_cache = json.load(f)
-        except (OSError, json.JSONDecodeError) as ex:
-            _LOGGER.warning("Failed to load consumption_anchors.json: %s", ex)
-            _anchors_cache = {}
-    return _anchors_cache
+    """Load the bundled consumption_anchors.json.
+
+    Called once at import time: custom integrations are imported via
+    Home Assistant's executor-backed loader, so this file I/O doesn't block
+    the event loop. ``get_anchor`` itself must stay a pure dict lookup since
+    it's called from event-loop callbacks (e.g. ``add_appliance``).
+    """
+    try:
+        with ANCHORS_FILE.open(encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, json.JSONDecodeError) as ex:
+        _LOGGER.warning("Failed to load consumption_anchors.json: %s", ex)
+        return {}
+
+
+_ANCHORS = _load_anchors()
 
 
 def get_anchor(vib: str | None) -> ConsumptionAnchor | None:
@@ -66,4 +69,4 @@ def get_anchor(vib: str | None) -> ConsumptionAnchor | None:
     """
     if not vib:
         return None
-    return _load_anchors().get(vib.upper())
+    return _ANCHORS.get(vib.upper())
