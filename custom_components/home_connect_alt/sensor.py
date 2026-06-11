@@ -1,24 +1,34 @@
 """ Implement the Sensor entities of this implementation """
 from __future__ import annotations
-from datetime import datetime, timedelta, timezone
+
 import logging
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping
-from home_connect_async import Appliance, HomeConnect, Events, HealthStatus
-from homeassistant.components.sensor import SensorEntity
+
+from home_connect_async import Appliance, Events, HealthStatus, HomeConnect
+from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
+from homeassistant.const import UnitOfEnergy, UnitOfVolume
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 from homeassistant.helpers.typing import ConfigType
 
+from . import consumption_anchors
 from .common import Configuration, EntityBase, EntityManager
 from .const import (
+    CONF_TRANSLATION_MODE,
     CONF_TRANSLATION_MODE_SERVER,
     DEVICE_ICON_MAP,
     DOMAIN,
-    CONF_TRANSLATION_MODE,
     HOME_CONNECT_DEVICE,
 )
+from .consumption_anchors import ConsumptionAnchor
 
 _LOGGER = logging.getLogger(__name__)
+
+OPTION_ENERGY_FORECAST = "BSH.Common.Option.EnergyForecast"
+OPTION_WATER_FORECAST = "BSH.Common.Option.WaterForecast"
 
 
 async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigType, async_add_entities: AddEntitiesCallback,) -> None:
@@ -52,6 +62,13 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigType, async
                 if not isinstance(option.value, bool):
                     device = ProgramOptionSensor(appliance, option.key, conf)
                     entity_manager.add(device)
+
+        anchor = consumption_anchors.get_anchor(appliance.vib)
+        if anchor:
+            if _option_in_program(appliance, OPTION_ENERGY_FORECAST):
+                entity_manager.add(EnergyForecastEstimateSensor(appliance, OPTION_ENERGY_FORECAST, conf, anchor))
+            if _option_in_program(appliance, OPTION_WATER_FORECAST):
+                entity_manager.add(WaterForecastEstimateSensor(appliance, OPTION_WATER_FORECAST, conf, anchor))
 
         if appliance.status:
             for (key, value) in appliance.status.items():
@@ -234,6 +251,130 @@ class ProgramOptionSensor(EntityBase, SensorEntity):
 
     async def async_on_update(self, appliance: Appliance, key: str, value) -> None:
         self.async_write_ha_state()
+
+
+def _option_in_program(appliance: Appliance, key: str) -> bool:
+    """Check if an option key is part of the appliance's selected or active program."""
+    return bool(appliance.selected_program and key in appliance.selected_program.options) or bool(
+        appliance.active_program and key in appliance.active_program.options
+    )
+
+
+def _is_eco_program(appliance: Appliance) -> bool:
+    """Check if the appliance's current program is an Eco cycle."""
+    program = appliance.active_program or appliance.selected_program
+    return bool(program and "Eco" in program.key)
+
+
+@dataclass
+class EcoCacheExtraData(ExtraStoredData):
+    """Persisted Eco-cycle forecast percentage for a consumption estimate sensor."""
+
+    eco_pct: float | None
+
+    def as_dict(self) -> dict[str, float | None]:
+        """Return a dict representation for storage."""
+        return {"eco_pct": self.eco_pct}
+
+    @classmethod
+    def from_dict(cls, restored: dict) -> EcoCacheExtraData | None:
+        """Create an instance from a restored dict, or None if invalid."""
+        if "eco_pct" not in restored:
+            return None
+        return cls(eco_pct=restored["eco_pct"])
+
+
+class ConsumptionEstimateSensor(EntityBase, RestoreEntity, SensorEntity):
+    """Base class for kWh/L estimate sensors derived from EnergyForecast/WaterForecast.
+
+    The Home Connect API only reports these as a percentage of the
+    appliance's maximum cycle consumption. This converts that percentage to
+    an absolute value using the appliance's EPREL-derived Eco-cycle anchor
+    (see ``consumption_anchors``) and the EnergyForecast/WaterForecast
+    percentage observed the last time the Eco program was selected. That
+    percentage is cached across restarts via ``RestoreEntity``.
+    """
+
+    _attr_suggested_display_precision = 2
+    _unique_id_suffix: str
+    _anchor_key: str
+    _sensor_device_class: SensorDeviceClass
+
+    def __init__(self, appliance: Appliance, key: str, conf: Configuration, anchor: ConsumptionAnchor) -> None:
+        super().__init__(appliance, key, conf)
+        self._anchor = anchor
+        self._eco_pct: float | None = None
+
+    @property
+    def device_class(self) -> SensorDeviceClass:
+        # Overrides EntityBase.device_class, which would otherwise shadow
+        # SensorEntity's handling of _attr_device_class via the MRO.
+        return self._sensor_device_class
+
+    @property
+    def unique_id(self) -> str:
+        if not self._unique_id:
+            self._unique_id = f"{self.safe_haId}_{self._unique_id_suffix}"
+        return self._unique_id
+
+    @property
+    def available(self) -> bool:
+        return _option_in_program(self._appliance, self._key) and super().available
+
+    @property
+    def native_value(self) -> float | None:
+        """Return the converted kWh/L estimate, or None until Eco-calibrated."""
+        if not self._eco_pct:
+            return None
+        program = self._appliance.active_program or self._appliance.selected_program
+        if program is None or self._key not in program.options:
+            return None
+        forecast_pct = program.options[self._key].value
+        anchor_value = self._anchor[self._anchor_key]
+        return round(forecast_pct / 100 * (anchor_value / (self._eco_pct / 100)), 3)
+
+    @property
+    def extra_restore_state_data(self) -> ExtraStoredData:
+        return EcoCacheExtraData(self._eco_pct)
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        last_extra_data = await self.async_get_last_extra_data()
+        if last_extra_data:
+            cached = EcoCacheExtraData.from_dict(last_extra_data.as_dict())
+            if cached:
+                self._eco_pct = cached.eco_pct
+
+    async def async_on_update(self, appliance: Appliance, key: str, value) -> None:
+        if key == self._key and _is_eco_program(appliance):
+            self._eco_pct = value
+        self.async_write_ha_state()
+
+
+class EnergyForecastEstimateSensor(ConsumptionEstimateSensor):
+    """Estimated absolute energy consumption (kWh) for the current program."""
+
+    _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
+    _unique_id_suffix = "energy_kwh"
+    _anchor_key = "eco_energy_kwh"
+    _sensor_device_class = SensorDeviceClass.ENERGY
+
+    @property
+    def name_ext(self) -> str:
+        return "Energy Estimate"
+
+
+class WaterForecastEstimateSensor(ConsumptionEstimateSensor):
+    """Estimated absolute water consumption (L) for the current program."""
+
+    _attr_native_unit_of_measurement = UnitOfVolume.LITERS
+    _unique_id_suffix = "water_l"
+    _anchor_key = "eco_water_l"
+    _sensor_device_class = SensorDeviceClass.WATER
+
+    @property
+    def name_ext(self) -> str:
+        return "Water Estimate"
 
 
 class StatusSensor(EntityBase, SensorEntity):

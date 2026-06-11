@@ -38,7 +38,7 @@ _anchors_cache: dict[str, ConsumptionAnchor] | None = None
 
 def _load_anchors() -> dict[str, ConsumptionAnchor]:
     """Load and cache the bundled consumption_anchors.json."""
-    global _anchors_cache  # noqa: PLW0603
+    global _anchors_cache
     if _anchors_cache is None:
         try:
             with ANCHORS_FILE.open(encoding="utf-8") as f:
