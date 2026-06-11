@@ -17,6 +17,9 @@ from homeassistant.helpers.typing import ConfigType
 from . import consumption_anchors
 from .common import Configuration, EntityBase, EntityManager
 from .const import (
+    CONF_APPLIANCE_SETTINGS,
+    CONF_ECO_ENERGY_KWH,
+    CONF_ECO_WATER_L,
     CONF_TRANSLATION_MODE,
     CONF_TRANSLATION_MODE_SERVER,
     DEVICE_ICON_MAP,
@@ -63,12 +66,15 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigType, async
                     device = ProgramOptionSensor(appliance, option.key, conf)
                     entity_manager.add(device)
 
-        anchor = consumption_anchors.get_anchor(appliance.vib)
-        if anchor:
-            if _option_in_program(appliance, OPTION_ENERGY_FORECAST):
-                entity_manager.add(EnergyForecastEstimateSensor(appliance, OPTION_ENERGY_FORECAST, conf, anchor))
-            if _option_in_program(appliance, OPTION_WATER_FORECAST):
-                entity_manager.add(WaterForecastEstimateSensor(appliance, OPTION_WATER_FORECAST, conf, anchor))
+        has_energy_forecast = _option_in_program(appliance, OPTION_ENERGY_FORECAST)
+        has_water_forecast = _option_in_program(appliance, OPTION_WATER_FORECAST)
+        if has_energy_forecast or has_water_forecast:
+            anchor = _resolve_consumption_anchor(appliance, conf)
+            if anchor:
+                if has_energy_forecast:
+                    entity_manager.add(EnergyForecastEstimateSensor(appliance, OPTION_ENERGY_FORECAST, conf, anchor))
+                if has_water_forecast:
+                    entity_manager.add(WaterForecastEstimateSensor(appliance, OPTION_WATER_FORECAST, conf, anchor))
 
         if appliance.status:
             for (key, value) in appliance.status.items():
@@ -264,6 +270,54 @@ def _is_eco_program(appliance: Appliance) -> bool:
     """Check if the appliance's current program is an Eco cycle."""
     program = appliance.active_program or appliance.selected_program
     return bool(program and "Eco" in program.key)
+
+
+def _manual_anchor(appliance: Appliance, conf: Configuration) -> ConsumptionAnchor | None:
+    """Build a consumption anchor from manually configured per-appliance Eco values.
+
+    Used as a fallback when the model isn't in ``consumption_anchors.json``.
+    Configured per-appliance (keyed by haId) under the integration's
+    ``appliance_settings`` option, e.g. ``{"eco_energy_kwh": 0.5, "eco_water_l": 8.0}``.
+    """
+    appliance_settings = (conf.get(CONF_APPLIANCE_SETTINGS) or {}).get(appliance.haId) or {}
+    energy = appliance_settings.get(CONF_ECO_ENERGY_KWH)
+    water = appliance_settings.get(CONF_ECO_WATER_L)
+    if energy is None or water is None:
+        return None
+    return ConsumptionAnchor(
+        group="manual", eco_energy_kwh=float(energy), eco_water_l=float(water), eprel_id=0, source="manual"
+    )
+
+
+def _resolve_consumption_anchor(appliance: Appliance, conf: Configuration) -> ConsumptionAnchor | None:
+    """Resolve the consumption anchor for an appliance.
+
+    Tries the bundled EPREL-derived anchor list first, then a manual
+    per-appliance fallback from the integration options. Logs a hint
+    pointing to the community anchor list if neither is available.
+    """
+    anchor = consumption_anchors.get_anchor(appliance.vib)
+    if anchor:
+        return anchor
+
+    anchor = _manual_anchor(appliance, conf)
+    if anchor:
+        return anchor
+
+    _LOGGER.info(
+        "No EPREL consumption anchor found for appliance model '%s' (%s). "
+        "Energy/Water estimate sensors won't be created. Add manual Eco-cycle "
+        "values for this appliance via the integration options "
+        "(appliance_settings.%s.%s / .%s, in kWh/L), or help grow the "
+        "community anchor list: %s",
+        appliance.vib,
+        appliance.haId,
+        appliance.haId,
+        CONF_ECO_ENERGY_KWH,
+        CONF_ECO_WATER_L,
+        consumption_anchors.ANCHOR_CONTRIBUTION_URL,
+    )
+    return None
 
 
 @dataclass

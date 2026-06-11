@@ -22,6 +22,10 @@ _LOGGER = logging.getLogger(__name__)
 
 ANCHORS_FILE = Path(__file__).parent / "consumption_anchors.json"
 
+# Where users can find/share EPREL Eco-cycle anchor values for models that
+# aren't in consumption_anchors.json yet.
+ANCHOR_CONTRIBUTION_URL = "https://github.com/ekutner/home-connect-hass/discussions/451"
+
 
 class ConsumptionAnchor(TypedDict):
     """A single model's EPREL-derived Eco-cycle consumption anchor."""

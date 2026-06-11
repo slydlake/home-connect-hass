@@ -31,6 +31,8 @@ CONF_APPLIANCE_SETTINGS = "appliance_settings"
 CONF_DELAYED_OPS = "delayed_ops"
 CONF_DELAYED_OPS_DEFAULT = "default"
 CONF_DELAYED_OPS_ABSOLUTE_TIME = "absolute_time"
+CONF_ECO_ENERGY_KWH = "eco_energy_kwh"
+CONF_ECO_WATER_L = "eco_water_l"
 
 HOME_CONNECT_DEVICE = {
     "identifiers": {(DOMAIN, "homeconnect")},
