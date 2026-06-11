@@ -1,0 +1,9 @@
+{
+  "SR85E802LE": {
+    "group": "dishwashers2019",
+    "eco_energy_kwh": 0.512,
+    "eco_water_l": 8.7,
+    "eprel_id": 2310008,
+    "source": "https://eprel.ec.europa.eu/screen/product/dishwashers2019/2310008"
+  }
+}
