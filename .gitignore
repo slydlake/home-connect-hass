@@ -6,3 +6,7 @@ __pycache__
 *.code-workspace
 
 secrets.yaml
+
+# EPREL API credentials - never commit
+EPREL-api.env
+EPREL-api.md

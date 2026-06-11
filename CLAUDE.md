@@ -31,7 +31,25 @@ python -m script.hassfest --integration-path custom_components/home_connect_alt
 python tools/sync-translations.py
 ```
 
-No `requirements_test.txt` currently exists. CI workflow at `.github/workflows/push.yml` defines the test/lint pipeline.
+No `requirements_test.txt` currently exists. CI workflow at `.github/workflows/push.yml` defines the upstream test/lint pipeline.
+
+### This fork's local dev setup
+
+This fork (`slydlake/home-connect-hass`) adds a `pyproject.toml` with `test`/`dev`
+optional deps (pytest + `pytest-homeassistant-custom-component` + ruff) for the
+new consumption-anchor modules, since upstream ships no test infrastructure.
+
+```bash
+# One-time setup
+python3 -m venv .venv
+.venv/bin/pip install -e ".[test,dev]"
+
+# Run tests (always use the venv Python)
+.venv/bin/python -m pytest tests/ -q
+
+# Lint (ruff)
+.venv/bin/python -m ruff check custom_components/ tests/
+```
 
 ## Architecture
 
@@ -78,3 +96,58 @@ Entities are dynamically created based on appliance data types:
 ## Translation Files
 
 Located in `custom_components/home_connect_alt/translations/` (~85KB each). The sync tool copies sensor translations to select entities and maintains key consistency across languages. Always edit `en.json` first, then run the sync script.
+
+## Deploy to Home Assistant
+
+This fork is developed against a live Home Assistant instance (host alias `pi`).
+Deploy with:
+
+```bash
+bash .github/scripts/deploy-to-homeassistant.sh
+# or VS Code task "HASS: Deploy to HomeAssistant (SSH)"
+```
+
+This rsyncs `custom_components/home_connect_alt/` to the pi, replaces it in the
+HA config dir (sudo), restarts the `hass` Docker Compose service, and waits for
+HA to come back online.
+
+## Completion Workflow
+
+Before claiming a task complete:
+
+1. **Local validation** - run `.venv/bin/python -m pytest tests/ -q` (or a focused
+   subset) and `.venv/bin/python -m ruff check custom_components/ tests/`. No
+   failures allowed.
+2. **Commit** - one conventional commit per completed task (do not push unless
+   asked).
+3. **Deploy** - run `.github/scripts/deploy-to-homeassistant.sh` (or the VS Code
+   task) and wait for Home Assistant to come back online.
+4. **Smoke test** - use the Home Assistant MCP tools to confirm the new/changed
+   entities return a non-`unavailable` state (`mcp__homeassistant__ha_search` →
+   `mcp__homeassistant__ha_get_state`).
+5. **Failure handling** - if any step fails, report the failed step, the error
+   signal, and the next repair step. Do not claim completion.
+
+## Documentation Policy
+
+Applies whenever a `.py`, `.sh`, `.yaml`, or `.yml` file is modified.
+
+### CHANGELOG.md
+
+Always add an entry under `## [Unreleased]` (create it below `# Changelog` if
+absent). Use the appropriate subsection:
+
+- `### Added` - new functions, classes, scripts, or features
+- `### Changed` - modified behaviour, renamed parameters, updated logic
+- `### Fixed` - bug fixes
+- `### Removed` - deleted functions, parameters, or files
+- `### Deprecated` - features to be removed in a future version
+
+One line per change is sufficient. All entries must be written in **English**.
+
+### Docstrings
+
+When changing a Python function or class, update its docstring to reflect the
+new behaviour, parameters, and return values. Use Google style (`Args:`,
+`Returns:`, `Raises:`). Never change a public function signature without
+updating its docstring.
